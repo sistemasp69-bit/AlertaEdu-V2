@@ -1,0 +1,13 @@
+ALERTAEDU — SIGUIENTES PASOS (sin enviar contraseñas por ChatGPT)
+
+1. GitHub: conecta la cuenta GitHub a ChatGPT o sube estos archivos a un repositorio PRIVADO. Nunca subas .env.
+2. Render: confirma un workspace permitido. El anterior «My Workspace» fue rechazado; no se publicará allí sin aprobación explícita.
+3. Crea el servicio web a partir del repositorio. render.yaml define build, start, HTTPS y proveedor Resend.
+4. En Render > Environment introduce DATABASE_URL de Supabase Connect > Session pooler (incluye contraseña privada de PostgreSQL).
+5. Configura ALERTAEDU_BOOTSTRAP_TOKEN (aleatorio, mínimo 24 caracteres).
+6. Crea cuenta en Resend, verifica un dominio de envío y configura RESEND_API_KEY y RESEND_FROM_EMAIL en Render.
+7. Abre la URL de Render y crea el administrador usando el token privado. Registra y verifica un Gmail en Mi cuenta.
+8. Cierra sesión, pulsa «Olvidé mi contraseña», recibe el correo en Gmail y comprueba el cambio.
+9. No uses datos reales de estudiantes hasta validar los permisos y privacidad.
+
+El dominio web HTTPS de Render será automático. El dominio de correo remitente en Resend es independiente.

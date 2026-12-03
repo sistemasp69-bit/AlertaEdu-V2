@@ -1,0 +1,53 @@
+{
+  "version": "uci-20261112T154403750251Z-efd7",
+  "fecha_utc": "2026-11-12T15:44:05.490771+00:00",
+  "archivo_fuente": "data.csv",
+  "sha256_datos": "3ef126de5cefff26eb11fbb4237f1a1401cb64b488e2f1d598c23cedeb4c45ae",
+  "sha256_entrenador": "9c3a24003acb78f9ac8c22971dc53e26ddba115818d92c8f5ca63ee42acdcd2f",
+  "archivo_modelo": "experimento_uci_rf04.joblib",
+  "sha256_modelo": "48059966fe78f06d8d4fda80fc95ff03dcd6f59c30c8b481beab776c6857895e",
+  "metricas": {
+    "tipo": "experimento_uci_rf04_no_integrado",
+    "fecha_utc": "2026-11-12T15:44:05.315589+00:00",
+    "fuente": "data.csv",
+    "nota": "Validación interna preliminar. No demuestra generalización a otra institución ni calibra las probabilidades.",
+    "casos_totales": 4424,
+    "casos_con_resultado": 3630,
+    "excluidos_enrolled_u_otros": 794,
+    "train_n": 2904,
+    "test_n": 726,
+    "features": [
+      "Admission grade",
+      "Previous qualification (grade)",
+      "Curricular units 1st sem (credited)",
+      "Curricular units 1st sem (enrolled)",
+      "Curricular units 1st sem (evaluations)",
+      "Curricular units 1st sem (approved)",
+      "Curricular units 1st sem (grade)",
+      "Curricular units 1st sem (without evaluations)",
+      "Tuition fees up to date",
+      "Scholarship holder",
+      "Debtor"
+    ],
+    "umbral_clasificacion": 0.5,
+    "accuracy": 0.8966942148760331,
+    "precision_dropout": 0.8692579505300353,
+    "recall_dropout": 0.8661971830985915,
+    "f1_dropout": 0.8677248677248677,
+    "roc_auc": 0.9403479701739851,
+    "brier": 0.0888531431048964,
+    "confusion_matrix_0_1": [
+      [
+        405,
+        37
+      ],
+      [
+        38,
+        246
+      ]
+    ],
+    "criterios_rnf03_preliminares": true
+  },
+  "activado_en_alumnos": false,
+  "advertencia": "Modelo experimental UCI; no validado para la institución. No se reemplaza el modelo original."
+}

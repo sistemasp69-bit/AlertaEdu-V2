@@ -1,0 +1,25 @@
+# AlertaEdu: URL publica automatica desde RENDER_EXTERNAL_URL.
+# La URL personalizada se puede anadir en Environment si luego tienes dominio propio.
+services:
+- type: web
+  name: alertaedu
+  runtime: python
+  plan: free
+  buildCommand: pip install -r requirements.txt
+  startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers
+  healthCheckPath: /healthz
+  envVars:
+  - key: ALERTAEDU_ENV
+    value: production
+  - key: ALERTAEDU_SEED_DEMO
+    value: '0'
+  - key: ALERTAEDU_EMAIL_PROVIDER
+    value: apps_script
+  - key: DATABASE_URL
+    sync: false
+  - key: ALERTAEDU_BOOTSTRAP_TOKEN
+    sync: false
+  - key: GOOGLE_APPS_SCRIPT_URL
+    sync: false
+  - key: GOOGLE_APPS_SCRIPT_TOKEN
+    sync: false

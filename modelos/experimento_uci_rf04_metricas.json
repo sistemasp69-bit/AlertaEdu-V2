@@ -1,0 +1,42 @@
+{
+  "tipo": "experimento_uci_rf04_no_integrado",
+  "fecha_utc": "2026-11-11T17:32:44.218790+00:00",
+  "fuente": "data.csv",
+  "nota": "Validación interna preliminar. No demuestra generalización a otra institución ni calibra las probabilidades.",
+  "casos_totales": 4424,
+  "casos_con_resultado": 3630,
+  "excluidos_enrolled_u_otros": 794,
+  "train_n": 2904,
+  "test_n": 726,
+  "features": [
+    "Admission grade",
+    "Previous qualification (grade)",
+    "Curricular units 1st sem (credited)",
+    "Curricular units 1st sem (enrolled)",
+    "Curricular units 1st sem (evaluations)",
+    "Curricular units 1st sem (approved)",
+    "Curricular units 1st sem (grade)",
+    "Curricular units 1st sem (without evaluations)",
+    "Tuition fees up to date",
+    "Scholarship holder",
+    "Debtor"
+  ],
+  "umbral_clasificacion": 0.5,
+  "accuracy": 0.8966942148760331,
+  "precision_dropout": 0.8692579505300353,
+  "recall_dropout": 0.8661971830985915,
+  "f1_dropout": 0.8677248677248677,
+  "roc_auc": 0.9403479701739851,
+  "brier": 0.08885314310489638,
+  "confusion_matrix_0_1": [
+    [
+      405,
+      37
+    ],
+    [
+      38,
+      246
+    ]
+  ],
+  "criterios_rnf03_preliminares": true
+}
