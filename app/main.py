@@ -670,6 +670,12 @@ def _excel_rows(data, filename):
         # Delimitador mayoritario en la primera línea; compatible con CSV de AlertaEdu.
         head = decoded.splitlines()[0] if decoded.splitlines() else ''
         delimiter = ';' if head.count(';') > head.count(',') else ','
+        if "\ufffd" in decoded:
+            raise HTTPException(
+                422,
+                "El CSV contiene caracteres danados. "
+                "Utiliza un archivo original en UTF-8."
+            )
         reader = csv.reader(StringIO(decoded), delimiter=delimiter)
         rows = []
         for i, values in enumerate(reader, start=1):
