@@ -99,7 +99,7 @@ app.include_router(rf_router)
 # La recuperación Gmail reutiliza tokens temporales de un solo uso.
 COOKIE_NAME = 'alertaedu_session'
 SESSION_SECONDS = 12 * 60 * 60
-ROLES = ('Administrador', 'Tutor', 'Docente', 'Directivo')
+ROLES = ('Administrador', 'Tutor', 'Docente', 'Directivo', 'Estudiante')
 
 
 def password_hash(password: str, salt_hex: str) -> str:
@@ -142,6 +142,31 @@ async def protect_routes(request: Request, call_next):
         target = '/login' if users_exist() else '/setup'
         return RedirectResponse(target, status_code=303)
     request.state.user = auth
+    # RF14 FINAL: denegacion por defecto para perfiles limitados.
+    role = auth['role']
+    if path.startswith('/api/'):
+        account = {
+            ('GET', '/api/auth/me'),
+            ('POST', '/api/auth/logout'),
+            ('POST', '/api/auth/change-password'),
+            ('GET', '/api/auth/email/mine'),
+            ('POST', '/api/auth/email/register'),
+        }
+        if role in ('Estudiante', 'Docente', 'Directivo'):
+            allowed = (method, path) in account or (
+                method == 'GET' and path == '/api/rf14/portal'
+            )
+            if not allowed:
+                return JSONResponse({'detail':'Acceso no autorizado'}, status_code=403)
+        elif role == 'Tutor':
+            if path.startswith('/api/users') or path.startswith('/api/rf14/') or (path == '/api/risk/settings' and method != 'GET'):
+                return JSONResponse({'detail':'Acceso administrativo requerido'}, status_code=403)
+        elif role != 'Administrador':
+            return JSONResponse({'detail':'Perfil no autorizado'}, status_code=403)
+
+
+
+
 
     if path == '/api/users' and auth['role'] != 'Administrador':
         return JSONResponse({'detail': 'Solo el administrador puede administrar usuarios'}, status_code=403)
@@ -851,3 +876,8 @@ from app.correo_recuperacion import configure as configure_gmail_recovery, route
 configure_gmail_recovery(DB)
 app.include_router(gmail_recovery_router)
 # [ALERTAEDU-GMAIL-END]
+
+
+from app.rf14 import router as rf14_router, configure as configure_rf14
+configure_rf14(conn)
+app.include_router(rf14_router)

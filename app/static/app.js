@@ -16,7 +16,7 @@ const api=async(url,options={})=>{
   return d;
 };
 const badge=r=>`<span class="risk ${['Alto','Medio','Bajo'].includes(r)?r:'Sin'}">${escapeHTML(r)}</span>`;
-function showPage(page){document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id===page));document.querySelectorAll('.nav').forEach(x=>x.classList.toggle('active',x.dataset.page===page));const active=document.querySelector(`.nav[data-page="${page}"]`);$('breadcrumb').textContent=active?.textContent.trim()||page;window.scrollTo(0,0)}
+function showPage(page){if(CURRENT_USER&&['Estudiante','Docente','Directivo'].includes(CURRENT_USER.role)&&!['rf14portal','account'].includes(page))page='rf14portal';document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id===page));document.querySelectorAll('.nav').forEach(x=>x.classList.toggle('active',x.dataset.page===page));const active=document.querySelector(`.nav[data-page="${page}"]`);$('breadcrumb').textContent=active?.textContent.trim()||page;window.scrollTo(0,0)}
 document.querySelectorAll('.nav').forEach(x=>x.addEventListener('click',()=>showPage(x.dataset.page)));
 document.querySelectorAll('[data-go]').forEach(x=>x.addEventListener('click',()=>showPage(x.dataset.go)));
 function row(s,short=false){const first=`<td><strong>${escapeHTML(s.nombre)}</strong><br>${escapeHTML(s.id)}</td><td>${escapeHTML(s.carrera)}</td>`;return `<tr>${first}${short?`<td>${format(s.promedio)}</td><td>${badge(s.riesgo)}</td><td>${escapeHTML(s.estado)}</td>`:`<td>${s.semestre}°</td><td>${format(s.promedio)}</td><td>${format(s.asistencia)}%</td><td>${s.reprobadas}</td><td>${badge(s.riesgo)}</td><td>${escapeHTML(s.estado)}</td><td><button class="mini-btn" data-detail="${escapeHTML(s.id)}">Detalles</button>${CURRENT_USER?.role==='Administrador'?`<button class="mini-btn" data-edit="${escapeHTML(s.id)}">Editar</button><button class="mini-btn danger" data-delete="${escapeHTML(s.id)}">Eliminar</button>`:''}</td>`}</tr>`}
@@ -195,6 +195,7 @@ async function initializeAuth(){
     $('auto-evaluate-pending').disabled=!canEvaluate;
     // La creación/importación/edición se autoriza también del lado de FastAPI.
     if(!canEvaluate){document.querySelectorAll('.nav[data-page="prediction"]').forEach(el=>el.hidden=true)}
+    if(await rf14Init()) return;
     await refresh();
   }catch(err){if(!location.pathname.includes('/login'))location.assign('/login')}
 }
