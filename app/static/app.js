@@ -195,6 +195,7 @@ async function initializeAuth(){
     $('auto-evaluate-pending').disabled=!canEvaluate;
     // La creación/importación/edición se autoriza también del lado de FastAPI.
     if(!canEvaluate){document.querySelectorAll('.nav[data-page="prediction"]').forEach(el=>el.hidden=true)}
+    auditInit();
     if(await rf14Init()) return;
     await refresh();
   }catch(err){if(!location.pathname.includes('/login'))location.assign('/login')}

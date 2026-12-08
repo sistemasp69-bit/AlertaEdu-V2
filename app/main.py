@@ -159,7 +159,7 @@ async def protect_routes(request: Request, call_next):
             if not allowed:
                 return JSONResponse({'detail':'Acceso no autorizado'}, status_code=403)
         elif role == 'Tutor':
-            if path.startswith('/api/users') or path.startswith('/api/rf14/') or (path == '/api/risk/settings' and method != 'GET'):
+            if path.startswith('/api/auditoria') or path.startswith('/api/users') or path.startswith('/api/rf14/') or (path == '/api/risk/settings' and method != 'GET'):
                 return JSONResponse({'detail':'Acceso administrativo requerido'}, status_code=403)
         elif role != 'Administrador':
             return JSONResponse({'detail':'Perfil no autorizado'}, status_code=403)
@@ -881,3 +881,9 @@ app.include_router(gmail_recovery_router)
 from app.rf14 import router as rf14_router, configure as configure_rf14
 configure_rf14(conn)
 app.include_router(rf14_router)
+
+
+from app.auditoria import router as audit_router, configure as configure_audit, install as install_audit
+configure_audit(conn)
+app.include_router(audit_router)
+install_audit(app, current_session)
