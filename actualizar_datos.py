@@ -29,21 +29,16 @@ def run(source: Path):
         con.execute('BEGIN IMMEDIATE')
         for _, student in parsed:
             previous = con.execute('SELECT * FROM students WHERE id=?', (student.id,)).fetchone()
-            data_materias = json.dumps([v.model_dump() for v in student.materias], ensure_ascii=False)
+            data_record=m._record_json(student)
             if previous is None:
-                con.execute('''INSERT INTO students VALUES (?,?,?,?,?,?,?,?,?)''',
-                            (student.id,student.nombre,student.carrera,student.semestre,
-                             student.promedio,student.asistencia,'Sin evaluar','Pendiente',data_materias))
-                m._auto_evaluate_student(con, student)
-                created += 1
-            elif any(previous[k] != v for k,v in (
-                ('nombre',student.nombre),('carrera',student.carrera),('semestre',student.semestre),
-                ('promedio',student.promedio),('asistencia',student.asistencia),('materias',data_materias))):
-                con.execute('''UPDATE students SET nombre=?,carrera=?,semestre=?,promedio=?,asistencia=?,materias=? WHERE id=?''',
-                            (student.nombre,student.carrera,student.semestre,student.promedio,
-                             student.asistencia,data_materias,student.id))
-                m._auto_evaluate_student(con, student)
-                updated += 1
+                m._insert_record(con,student)
+                m._auto_evaluate_student(con,student)
+                created+=1
+            elif any(previous[k]!=v for k,v in (
+                ('nombre',student.nombre),('carrera',student.carrera),('semestre',student.semestre),('record_academico',data_record))):
+                m._update_record(con,student)
+                m._auto_evaluate_student(con,student)
+                updated+=1
             else:
                 unchanged += 1
     return {'fuente': str(source), 'creados': created, 'actualizados': updated,
@@ -68,3 +63,4 @@ if __name__ == '__main__':
     with LOG.open('a', encoding='utf-8') as log:
         log.write(line + '\n')
     sys.exit(code)
+
