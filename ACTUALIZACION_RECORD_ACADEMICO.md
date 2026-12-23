@@ -1,9 +1,10 @@
-# Actualización: récord académico
-- No modifica usuarios, cuentas, tutorías ni el laboratorio experimental UCI.
-- Al arrancar se agregan columnas de historial; no se borran notas antiguas. Los registros sin historial pasan a Sin evaluar y conservan el riesgo anterior en riesgo_anterior.
-- Entradas por estudiante: codigo,nombre,carrera,semestre,record_academico.
-- Campo record_academico: `1 | Cálculo | 1; 2 | Cálculo | 1; 3 | Sin reprobadas | 0`. Separa entradas con punto y coma. Cada entrada contiene semestre, nombre/código estable de la materia y cantidad de intentos fallidos durante ese semestre. No marcar como limpio un semestre desconocido.
-- Se suman reprobaciones de la misma materia en diferentes semestres (no se suman materias diferentes para determinar pérdida). Cero = Bajo, uno = Medio, dos = Alto, tres = Alto con indicador de pérdida del semestre según el criterio solicitado. Es una regla operativa, no un modelo de ML ni resolución administrativa oficial. Si faltan semestres no se afirma riesgo bajo o medio, pero dos intentos o más ya justifican alerta.
-- El modelo institucional anterior no sirve para las nuevas variables; el laboratorio UCI queda separado.
-- Antes de desplegar: respaldo de Supabase; pausar tarea programada en Windows hasta reemplazar su CSV/Excel por el formato nuevo. El importador rechaza las plantillas antiguas sin record_academico.
-- Pruebas: python -m pytest -q tests/test_record_academico.py. Validar en un entorno apartado: crear/editar un expediente, importar CSV/XLSX, filtrar y exportar, consultar alerta, portal estudiante/docente y cuenta administrador.
+# AlertaEdu · Récord académico v2
+- El sistema ya no utiliza asistencia ni promedio para la evaluación institucional. Los campos históricos se conservan únicamente para evitar pérdida de datos.
+- Se permite el formato por asignatura: `Nivel | Código — Materia | Matrícula | Estado`. Estados: APROBADO, REPROBADO, CURSANDO. Registrar la matrícula más reciente de cada asignatura; el código identifica la materia.
+- Si la matrícula N está aprobada o cursando, se contabilizan N-1 fallos históricos; si la matrícula N está reprobada, se contabilizan N fallos. No registrar una matrícula futura ni convertir una nota parcial en reprobación.
+- El formato antiguo `Nivel | Materia | Intentos fallidos` sigue admitido, sin inferir estados. `Nivel | Sin reprobadas | 0` declara un nivel conocido sin fallos.
+- 0 fallos: bajo; 1–2 fallos acumulados: medio si hay récord completo. Tres fallos en distintas materias: alto preventivo, decisión orientativa de diseño. Dos fallos de una asignatura pendiente: alto, última oportunidad. Reprobar la tercera matrícula de la misma asignatura: indicador de pérdida de carrera según el criterio solicitado. Aprobar la tercera matrícula no implica pérdida. El sistema no cancela matrículas ni realiza actos administrativos.
+- Los datos incompletos no se marcan como bajo. Se conserva la base, las evaluaciones y seguimientos anteriores. El indicador anterior queda archivado. Las comparaciones de intervenciones no mezclan la escala anterior con la nueva.
+- Pruebas locales: `python -m unittest discover -s tests -p test_record_academico.py -v`. Validar importación y perfiles en el despliegue.
+- La plantilla Excel se descarga desde Estudiantes. No se importa directamente el PDF oficial; utilizar sus códigos, matrículas y estados para registrar el historial.
+- La sección UCI sigue separada. El modelo institucional no está validado para estas variables; la clasificación es por reglas.
