@@ -46,10 +46,10 @@ def _require(request: Request, detail=False):
 
 def _impact_row(c, f):
     base = c.execute('''SELECT id,fecha,nivel,puntos,max_puntos FROM evaluations
-         WHERE student_id=? AND record_academico IS NOT NULL AND fecha<=? ORDER BY fecha DESC,id DESC LIMIT 1''',
+         WHERE student_id=? AND metodo LIKE 'Récord académico v2%%' AND fecha<=? ORDER BY fecha DESC,id DESC LIMIT 1''',
          (f['student_id'], f['fecha'])).fetchone()
     post = c.execute('''SELECT id,fecha,nivel,puntos,max_puntos FROM evaluations
-         WHERE student_id=? AND record_academico IS NOT NULL AND fecha>? ORDER BY fecha ASC,id ASC LIMIT 1''',
+         WHERE student_id=? AND metodo LIKE 'Récord académico v2%%' AND fecha>? ORDER BY fecha ASC,id ASC LIMIT 1''',
          (f['student_id'], f['fecha'])).fetchone()
     out = {'intervencion_id':f['id'],'codigo':f['student_id'], 'nombre':f['nombre'],
            'carrera':f['carrera'], 'tipo':f['tipo'], 'responsable':f['responsable'],
@@ -137,7 +137,7 @@ def _query_students(c, params, limit, offset):
     for r in rows:
         d=record_summary(r)
         d['record_texto']=record_text(d['record_academico'])
-        d['situacion']='Pérdida del semestre (regla)' if d['perdida_semestre'] else ('Historial incompleto' if d['semestres_pendientes'] else 'Sin tercera reprobación')
+
         items.append(d)
     return count,items
 
