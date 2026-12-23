@@ -22,7 +22,7 @@ from app.rf05_rf08 import init_extra_tables, configured_rule_result, maybe_creat
 
 ROOT = Path(__file__).resolve().parent
 DB = 'Supabase PostgreSQL'
-app = FastAPI(title='AlertaEdu - Gestión académica', version='0.4.0', description='Estudiantes ficticios. Evaluación orientativa, NO predicción de machine learning.')
+app = FastAPI(title='AlertaEdu - Gestión académica', version='0.5.1', description='Estudiantes ficticios. Evaluación orientativa, NO predicción de machine learning.')
 app.mount('/static', StaticFiles(directory=ROOT / 'static'), name='static')
 
 SEED = [
@@ -92,6 +92,10 @@ def init_db():
         c.execute('ALTER TABLE students ADD COLUMN IF NOT EXISTS riesgo_anterior TEXT')
         c.execute('ALTER TABLE evaluations ADD COLUMN IF NOT EXISTS record_academico TEXT')
         c.execute("UPDATE students SET riesgo_anterior=riesgo, riesgo='Sin evaluar' WHERE record_academico IS NULL AND riesgo_anterior IS NULL")
+        for row in c.execute('SELECT id,semestre,riesgo,record_academico FROM students WHERE record_academico IS NOT NULL').fetchall():
+            result=record_summary(row)
+            if result['riesgo'] != row['riesgo']:
+                c.execute('UPDATE students SET riesgo=? WHERE id=?',(result['riesgo'],row['id']))
         n = c.execute('SELECT COUNT(*) FROM students').fetchone()[0]
         if not n and os.environ.get('ALERTAEDU_SEED_DEMO','0') == '1':
             c.executemany('INSERT INTO students (id,nombre,carrera,semestre,promedio,asistencia,riesgo,estado,materias) VALUES (?,?,?,?,?,?,?,?,?)', [(a,b,d,e,f,g,'Sin evaluar',i,json.dumps(j,ensure_ascii=False)) for a,b,d,e,f,g,h,i,j in SEED])
@@ -361,11 +365,11 @@ def get_student(c,sid):
     return row_student(row)
 
 @app.get('/')
-def index():return FileResponse(ROOT/'static'/'index.html')
+def index():return FileResponse(ROOT/'static'/'index.html',headers={'Cache-Control':'no-store, max-age=0'})
 
 @app.get('/healthz', include_in_schema=False)
 def readiness():
-    return {'status':'ok'}
+    return {'status':'ok','version':'record-20261223-v2'}
 
 @app.get('/api/health')
 def health():return {'ok':True,'database_connected':True,'database':'Supabase PostgreSQL','model_trained':False,'data_type':'registros de Supabase; origen no validado', 'excel_import_enabled': True}
@@ -447,7 +451,7 @@ def calculate_rules(s):
     return assess(s)
 
 def _record_evaluation(c,sid,scenario,automatic=False):
-    previous=c.execute('SELECT puntos,nivel FROM evaluations WHERE student_id=? AND record_academico IS NOT NULL ORDER BY id DESC LIMIT 1',(sid,)).fetchone()
+    previous=c.execute('SELECT puntos,nivel FROM evaluations WHERE student_id=? AND metodo LIKE ? ORDER BY id DESC LIMIT 1',(sid,'Récord académico v2%')).fetchone()
     result=calculate_rules(scenario)
     fecha=datetime.now(timezone.utc).isoformat()
     cursor=c.execute("""INSERT INTO evaluations (student_id,promedio,asistencia,reprobadas,puntos,max_puntos,nivel,metodo,fecha,record_academico)
@@ -713,7 +717,7 @@ def _parse_import(data, filename):
     for row, s in parsed:
         score = calculate_rules(s)
         items.append({'fila': row, 'codigo': s.id, 'nombre': s.nombre, 'carrera': s.carrera,
-                      'semestre': s.semestre, 'total_reprobaciones': score['total_reprobaciones'], 'max_intentos':score['max_intentos'], 'perdida_semestre':score['perdida_semestre'], 'existente': s.id in existing,
+                      'semestre': s.semestre, 'total_reprobaciones': score['total_reprobaciones'], 'max_intentos':score['max_intentos'], 'perdida_carrera':score['perdida_carrera'], 'situacion':score['situacion'], 'materias_reprobadas_distintas':score['materias_reprobadas_distintas'], 'existente': s.id in existing,
                       'riesgo_orientativo': score['nivel_orientativo'], 'puntos': score['puntos']})
     return parsed, errors, items
 
@@ -738,6 +742,18 @@ def import_template():
     from fastapi.responses import Response
     book=Workbook(); ws=book.active; ws.title='Estudiantes'; ws.append(IMPORT_FIELDS)
     ws.column_dimensions['E'].width=80
+    ws.freeze_panes='A2'
+    from openpyxl.styles import Font,PatternFill
+    for cell in ws[1]:
+        cell.font=Font(bold=True,color='FFFFFF'); cell.fill=PatternFill('solid',fgColor='263D73')
+    for col,width in {'A':18,'B':32,'C':25,'D':12}.items():ws.column_dimensions[col].width=width
+    guide=book.create_sheet('Guía');guide.append(['Cómo registrar el récord académico'])
+    guide.append(['Nivel | Código — Materia | Matrícula | Estado'])
+    guide.append(['1 | CAL101 — Cálculo | 2 | APROBADO; 2 | RED201 — Redes | 3 | CURSANDO'])
+    guide.append(['Para un nivel sin reprobaciones y sin detalle: 1 | Sin reprobadas | 0'])
+    guide.append(['Usa un registro por asignatura con su matrícula más reciente. Estados: APROBADO, REPROBADO, CURSANDO.'])
+    guide.append(['No marques como limpio un nivel desconocido.'])
+    guide.column_dimensions['A'].width=110
     out=BytesIO(); book.save(out)
     return Response(out.getvalue(),media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',headers={'Content-Disposition':'attachment; filename="plantilla_record_academico.xlsx"'})
 
@@ -802,9 +818,9 @@ async def import_students(file: UploadFile = File(...), on_duplicate: str = 'ski
 
 
 @app.get('/style.css',include_in_schema=False)
-def css():return FileResponse(ROOT/'static'/'style.css',media_type='text/css')
+def css():return FileResponse(ROOT/'static'/'style.css',media_type='text/css',headers={'Cache-Control':'no-store, max-age=0'})
 @app.get('/app.js',include_in_schema=False)
-def js():return FileResponse(ROOT/'static'/'app.js',media_type='application/javascript')
+def js():return FileResponse(ROOT/'static'/'app.js',media_type='application/javascript',headers={'Cache-Control':'no-store, max-age=0'})
 
 # [ALERTAEDU-GMAIL-BEGIN]
 from app.correo_recuperacion import configure as configure_gmail_recovery, router as gmail_recovery_router

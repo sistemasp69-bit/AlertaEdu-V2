@@ -20,7 +20,7 @@ async function rf14Load(){
  try{const d=await api('/api/rf14/portal');$('rf14-title').textContent=d.role==='Directivo'?'Indicadores institucionales':d.role==='Docente'?'Mis estudiantes asignados':'Mi información académica';
  const e=escapeHTML;
  if(!d.items.length){out.textContent='No hay información asignada o disponible.';return;}
- if(d.role==='Estudiante'){const s=d.items[0];out.innerHTML=`<h2>${e(s.nombre)}</h2><p>${e(s.id)} · ${e(s.carrera)} · Semestre ${e(s.semestre)}</p><p>Riesgo: ${badge(s.riesgo)} · ${situation(s)}</p><h3>Mi récord académico</h3>${s.record_academico.length?s.record_academico.map(m=>`<p>Semestre ${m.semestre} · ${e(m.materia)} — ${m.intentos} intento(s) fallido(s)</p>`).join(''):'<p>Récord aún no registrado.</p>'}`;}
+ if(d.role==='Estudiante'){const s=d.items[0];out.innerHTML=`<h2>${e(s.nombre)}</h2><p>${e(s.id)} · ${e(s.carrera)} · Semestre ${e(s.semestre)}</p><p>Riesgo: ${badge(s.riesgo)} · ${situation(s)}</p><h3>Mi récord académico</h3>${recordTable(s)}`;}
  else if(d.role==='Docente'){out.innerHTML=d.items.map(s=>`<div class="note-entry"><strong>${e(s.nombre)} · ${e(s.id)}</strong><p>${e(s.carrera)} · Semestre ${s.semestre} · ${e(s.materia)}</p><p>Intentos fallidos registrados: ${s.intentos}${s.historial_incompleto?' · Récord incompleto':''}</p></div>`).join('');}
  else {out.innerHTML='<p>Distribución de riesgo por reglas, no tasas de retención. Se omiten grupos pequeños para proteger la privacidad.</p>'+d.items.map(s=>`<div class="note-entry"><strong>${e(s.carrera)} · ${e(s.total)} estudiantes</strong><p>${s.riesgos?Object.entries(s.riesgos).map(([k,v])=>e(k)+': '+e(v)).join(' · '):'Desglose reservado por privacidad'}</p></div>`).join('');}
  }catch(err){out.textContent=err.message}
