@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 import json
+from app.record_academico import record_summary, subject_key
 
 router = APIRouter(prefix="/api/rf14")
 conn = None
@@ -73,12 +74,18 @@ def portal(request: Request):
                 result.append({"carrera":career,"total":sum(counts.values()),"riesgos":counts if all(v>=5 for v in counts.values()) else None})
             return {"role":u["role"],"items":result}
         if u["role"] == "Estudiante":
-            row = c.execute("SELECT s.id,s.nombre,s.carrera,s.semestre,s.promedio,s.asistencia,s.materias FROM students s JOIN student_accounts a ON a.student_id=s.id WHERE a.username=?",(u["username"],)).fetchone()
+            row = c.execute("SELECT s.id,s.nombre,s.carrera,s.semestre,s.record_academico,s.riesgo FROM students s JOIN student_accounts a ON a.student_id=s.id WHERE a.username=?",(u["username"],)).fetchone()
             if not row: return {"role":u["role"],"items":[]}
-            d=dict(row);d["materias"]=json.loads(d["materias"])
+            d=record_summary(row)
             return {"role":u["role"],"items":[d]}
-        rows = c.execute("SELECT s.id,s.nombre,s.carrera,s.semestre,s.materias,a.materia FROM students s JOIN teacher_assignments a ON a.student_id=s.id WHERE a.username=? ORDER BY s.id,a.materia",(u["username"],)).fetchall()
+        rows = c.execute("SELECT s.id,s.nombre,s.carrera,s.semestre,s.record_academico,a.materia FROM students s JOIN teacher_assignments a ON a.student_id=s.id WHERE a.username=? ORDER BY s.id,a.materia",(u["username"],)).fetchall()
         items=[]
         for row in rows:
-            d=dict(row); subjects=json.loads(d.pop("materias")); d["nota_reprobada"]=next((x["nota"] for x in subjects if x["nombre"].strip().casefold()==d["materia"].strip().casefold()),None);items.append(d)
+            d=record_summary(row)
+            entries=d.pop('record_academico')
+            subject=subject_key(d['materia'])
+            items.append({k:d[k] for k in ('id','nombre','carrera','semestre','materia')} | {
+                'intentos':sum(x['intentos'] for x in entries if subject_key(x['materia'])==subject),
+                'historial_incompleto':bool(d['semestres_pendientes'])})
         return {"role":u["role"],"items":items}
+

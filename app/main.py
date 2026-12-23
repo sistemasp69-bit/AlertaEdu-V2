@@ -17,7 +17,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
-from app.ia_core import model_status, predict_probability
+from app.record_academico import AcademicRecord, parse_record, assess, record_summary
 from app.rf05_rf08 import init_extra_tables, configured_rule_result, maybe_create_alert, router as rf_router
 
 ROOT = Path(__file__).resolve().parent
@@ -87,9 +87,14 @@ def init_db():
         )''')
         c.execute('CREATE INDEX IF NOT EXISTS idx_ml_student ON ml_predictions(student_id, id DESC)')
 
+        # Migración aditiva: no se inventan intentos a partir de notas anteriores.
+        c.execute('ALTER TABLE students ADD COLUMN IF NOT EXISTS record_academico TEXT')
+        c.execute('ALTER TABLE students ADD COLUMN IF NOT EXISTS riesgo_anterior TEXT')
+        c.execute('ALTER TABLE evaluations ADD COLUMN IF NOT EXISTS record_academico TEXT')
+        c.execute("UPDATE students SET riesgo_anterior=riesgo, riesgo='Sin evaluar' WHERE record_academico IS NULL AND riesgo_anterior IS NULL")
         n = c.execute('SELECT COUNT(*) FROM students').fetchone()[0]
         if not n and os.environ.get('ALERTAEDU_SEED_DEMO','0') == '1':
-            c.executemany('INSERT INTO students VALUES (?,?,?,?,?,?,?,?,?)', [(a,b,d,e,f,g,h,i,json.dumps(j,ensure_ascii=False)) for a,b,d,e,f,g,h,i,j in SEED])
+            c.executemany('INSERT INTO students (id,nombre,carrera,semestre,promedio,asistencia,riesgo,estado,materias) VALUES (?,?,?,?,?,?,?,?,?)', [(a,b,d,e,f,g,'Sin evaluar',i,json.dumps(j,ensure_ascii=False)) for a,b,d,e,f,g,h,i,j in SEED])
 
 init_db()
 init_extra_tables(DB)
@@ -336,18 +341,10 @@ def setup_page():
     return FileResponse(ROOT / 'static' / 'login.html')
 
 
-class Materia(BaseModel):
-    nombre: str = Field(min_length=1,max_length=100)
-    nota: float = Field(ge=0,le=10)
-
-class StudentIn(BaseModel):
+class StudentIn(AcademicRecord):
     id: str = Field(pattern=r'^[A-Za-z0-9_-]{2,32}$')
     nombre: str = Field(min_length=2,max_length=100)
     carrera: str = Field(min_length=2,max_length=80)
-    semestre: int = Field(ge=1,le=15)
-    promedio: float = Field(ge=0,le=10)
-    asistencia: float = Field(ge=0,le=100)
-    materias: list[Materia] = Field(default_factory=list,max_length=30)
 
 class Followup(BaseModel):
     estado: str
@@ -356,7 +353,7 @@ class Followup(BaseModel):
     tipo: str = 'Seguimiento académico'
 
 def row_student(r):
-    d=dict(r); d['materias']=json.loads(d['materias']);d['reprobadas']=len(d['materias']);return d
+    return record_summary(r)
 
 def get_student(c,sid):
     row=c.execute('SELECT * FROM students WHERE id=?',(sid,)).fetchone()
@@ -371,7 +368,7 @@ def readiness():
     return {'status':'ok'}
 
 @app.get('/api/health')
-def health():return {'ok':True,'database_connected':True,'database':'Supabase PostgreSQL','model_trained':model_status()['disponible'],'data_type':'registros de Supabase; origen no validado', 'excel_import_enabled': True}
+def health():return {'ok':True,'database_connected':True,'database':'Supabase PostgreSQL','model_trained':False,'data_type':'registros de Supabase; origen no validado', 'excel_import_enabled': True}
 
 @app.get('/api/students')
 def students():
@@ -386,7 +383,7 @@ def student(sid:str):
 def add_student(s:StudentIn):
     with conn() as c:
         if c.execute('SELECT id FROM students WHERE id=?',(s.id,)).fetchone():raise HTTPException(409,'El código ya existe')
-        c.execute('INSERT INTO students VALUES (?,?,?,?,?,?,?,?,?)',(s.id,s.nombre,s.carrera,s.semestre,s.promedio,s.asistencia,'Sin evaluar','Pendiente',json.dumps([m.model_dump() for m in s.materias],ensure_ascii=False)))
+        _insert_record(c,s)
         _auto_evaluate_student(c, s)
         return get_student(c,s.id)
 
@@ -395,11 +392,8 @@ def update_student(sid:str,s:StudentIn):
     if sid!=s.id:raise HTTPException(400,'No se puede modificar el código del estudiante')
     with conn() as c:
         old=get_student(c,sid)
-        nuevo_json = json.dumps([m.model_dump() for m in s.materias], ensure_ascii=False)
-        changed_academic = (old['promedio'] != s.promedio or old['asistencia'] != s.asistencia
-                            or old['materias'] != [m.model_dump() for m in s.materias])
-        c.execute('UPDATE students SET nombre=?,carrera=?,semestre=?,promedio=?,asistencia=?,materias=? WHERE id=?',
-                  (s.nombre,s.carrera,s.semestre,s.promedio,s.asistencia,nuevo_json,sid))
+        changed_academic = old['semestre'] != s.semestre or old['record_academico'] != s.model_dump()['record_academico']
+        _update_record(c,s)
         if changed_academic or old['riesgo'] == 'Sin evaluar':
             _auto_evaluate_student(c, s)
         return get_student(c,sid)
@@ -435,42 +429,38 @@ def list_followups(sid:str):
 def summary():
     items=students()['items'];return {'total':len(items),'high':sum(x['riesgo']=='Alto' for x in items),'medium':sum(x['riesgo']=='Medio' for x in items),'low':sum(x['riesgo']=='Bajo' for x in items),'follow_up':sum(x['estado']=='En seguimiento' for x in items),'unevaluated':sum(x['riesgo']=='Sin evaluar' for x in items)}
 
-class Scenario(BaseModel):
-    promedio:float=Field(ge=0,le=10)
-    asistencia:float=Field(ge=0,le=100)
-    reprobadas:int=Field(ge=0,le=30)
+class Scenario(AcademicRecord):
+    pass
 
-# [RF05-RF08-BEGIN]
-def calculate_rules(s: Scenario):
-    return configured_rule_result(s, DB)
-# [RF05-RF08-END]
+def _record_json(s):
+    return json.dumps(s.model_dump()['record_academico'], ensure_ascii=False)
 
+def _insert_record(c,s):
+    c.execute("""INSERT INTO students (id,nombre,carrera,semestre,promedio,asistencia,riesgo,estado,materias,record_academico)
+        VALUES (?,?,?,?,0,0,'Sin evaluar','Pendiente','[]',?)""",(s.id,s.nombre,s.carrera,s.semestre,_record_json(s)))
 
-def _record_evaluation(c, sid: str, scenario: Scenario, automatic: bool = False):
-    """Clasifica y persiste dentro de la transacción de la operación llamante."""
-    previous = c.execute('SELECT puntos,nivel FROM evaluations WHERE student_id=? ORDER BY id DESC LIMIT 1', (sid,)).fetchone()
-    result = calculate_rules(scenario)
-    metodo = ('Clasificación automática al registrar/importar; ' if automatic else 'Evaluación manual; ')
-    metodo += 'reglas académicas ilustrativas, NO IA ni probabilidad de deserción'
-    fecha = datetime.now(timezone.utc).isoformat()
-    cursor = c.execute('''INSERT INTO evaluations
-        (student_id, promedio, asistencia, reprobadas, puntos, max_puntos, nivel, metodo, fecha)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
-        (sid, scenario.promedio, scenario.asistencia, scenario.reprobadas,
-         result['puntos'], result['max_puntos'], result['nivel_orientativo'], metodo, fecha))
-    c.execute('UPDATE students SET riesgo=? WHERE id=?', (result['nivel_orientativo'], sid))
-    maybe_create_alert(c, sid, previous, result, fecha)
-    return {'id': cursor.lastrowid, 'student_id': sid, 'fecha': fecha,
-            'guardado': True, 'automatico': automatic, **result}
+def _update_record(c,s):
+    c.execute('UPDATE students SET nombre=?,carrera=?,semestre=?,record_academico=? WHERE id=?',
+              (s.nombre,s.carrera,s.semestre,_record_json(s),s.id))
 
+def calculate_rules(s):
+    return assess(s)
 
-def _auto_evaluate_student(c, s: StudentIn):
-    scenario = Scenario(promedio=s.promedio, asistencia=s.asistencia, reprobadas=len(s.materias))
-    return _record_evaluation(c, s.id, scenario, automatic=True)
+def _record_evaluation(c,sid,scenario,automatic=False):
+    previous=c.execute('SELECT puntos,nivel FROM evaluations WHERE student_id=? AND record_academico IS NOT NULL ORDER BY id DESC LIMIT 1',(sid,)).fetchone()
+    result=calculate_rules(scenario)
+    fecha=datetime.now(timezone.utc).isoformat()
+    cursor=c.execute("""INSERT INTO evaluations (student_id,promedio,asistencia,reprobadas,puntos,max_puntos,nivel,metodo,fecha,record_academico)
+        VALUES (?,0,0,?,?,?,?,?,?,?)""",(sid,result['total_reprobaciones'],result['puntos'],3,result['nivel_orientativo'],result['metodo'],fecha,_record_json(scenario)))
+    c.execute('UPDATE students SET riesgo=? WHERE id=?',(result['nivel_orientativo'],sid))
+    maybe_create_alert(c,sid,previous,result,fecha)
+    return {'id':cursor.lastrowid,'student_id':sid,'fecha':fecha,'guardado':True,'automatico':automatic,**result}
 
+def _auto_evaluate_student(c,s):
+    return _record_evaluation(c,s.id,s,automatic=True)
 
 def _risk_totals():
-    return {'Alto': 0, 'Medio': 0, 'Bajo': 0}
+    return dict.fromkeys(('Alto','Medio','Bajo','Sin evaluar'),0)
 
 @app.post('/api/scenario')
 def scenario(s:Scenario):
@@ -481,8 +471,8 @@ def scenario(s:Scenario):
 def save_evaluation(sid: str, s: Scenario):
     # Evaluación manual conserva los datos de la ficha y añade una entrada al historial.
     with conn() as c:
-        get_student(c, sid)
-        return _record_evaluation(c, sid, s, automatic=False)
+        stored=get_student(c,sid)
+        return _record_evaluation(c,sid,Scenario.model_validate(stored),automatic=False)
 
 
 @app.post('/api/evaluations/auto')
@@ -492,10 +482,12 @@ def auto_evaluate_pending():
     processed = 0
     with conn() as c:
         c.execute('BEGIN IMMEDIATE')
-        rows = c.execute("SELECT * FROM students WHERE riesgo='Sin evaluar' ORDER BY id").fetchall()
+        rows = c.execute("SELECT * FROM students WHERE riesgo='Sin evaluar' AND record_academico IS NOT NULL ORDER BY id").fetchall()
         for row in rows:
             s = row_student(row)
-            scenario = Scenario(promedio=s['promedio'], asistencia=s['asistencia'], reprobadas=s['reprobadas'])
+            scenario = Scenario.model_validate(s)
+            if calculate_rules(scenario)['nivel_orientativo']=='Sin evaluar':
+                continue
             result = _record_evaluation(c, s['id'], scenario, automatic=True)
             results[result['nivel_orientativo']] += 1
             processed += 1
@@ -508,7 +500,7 @@ def auto_evaluate_pending():
 def list_evaluations(sid: str):
     with conn() as c:
         get_student(c,sid)
-        entries=[dict(r) for r in c.execute('SELECT * FROM evaluations WHERE student_id=? ORDER BY id DESC',(sid,))]
+        entries=[dict(r) for r in c.execute('SELECT id,student_id,puntos,max_puntos,nivel,metodo,fecha,record_academico FROM evaluations WHERE student_id=? ORDER BY id DESC',(sid,))]
         return {'items':entries,'count':len(entries)}
 
 @app.post('/api/predict')
@@ -517,24 +509,12 @@ def predict_unavailable():
 
 @app.get('/api/ia/estado')
 def ml_model_status():
-    return model_status()
+    return {'disponible':False,'mensaje':'El modelo anterior no está validado para récord académico.'}
 
 
 @app.post('/api/ia/predecir/{sid}', status_code=201)
 def predict_ml_for_student(sid: str):
-    try:
-        with conn() as c:
-            s = get_student(c, sid)
-            result = predict_probability(s['promedio'], s['asistencia'], s['reprobadas'])
-            fecha = datetime.now(timezone.utc).isoformat()
-            cur = c.execute('''INSERT INTO ml_predictions
-                (student_id, probability, level, model_version, date)
-                VALUES (?, ?, ?, ?, ?)''',
-                (sid, result['probabilidad_desercion'], result['nivel_ia'],
-                 result['modelo_version'], fecha))
-            return {'guardado': True, 'id': cur.lastrowid, 'estudiante': sid, 'fecha': fecha, **result}
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    raise HTTPException(503, 'Modelo institucional pendiente de entrenamiento con récord académico etiquetado.')
 
 
 @app.get('/api/ia/historial/{sid}')
@@ -610,7 +590,7 @@ from openpyxl import load_workbook
 
 MAX_IMPORT_BYTES = 5 * 1024 * 1024
 MAX_IMPORT_ROWS = 2500
-IMPORT_FIELDS = ('codigo', 'nombre', 'carrera', 'semestre', 'promedio', 'asistencia', 'materias')
+IMPORT_FIELDS = ('codigo', 'nombre', 'carrera', 'semestre', 'record_academico')
 
 
 def _canonical_header(header):
@@ -625,7 +605,7 @@ def _canonical_header(header):
         'promedio 10': 'promedio', 'promedio academico': 'promedio', 'promedio': 'promedio',
         'asistencia': 'asistencia', 'asistencia porcentaje': 'asistencia',
         'materias reprobadas': 'materias', 'asignaturas reprobadas': 'materias',
-        'materias': 'materias',
+        'materias': 'materias', 'record academico': 'record_academico',
     }
     return aliases.get(value)
 
@@ -644,46 +624,6 @@ def _import_number(value, name, integer=False):
     if not (math.isfinite(n) and (not integer or n.is_integer())):
         raise ValueError(f'{name}: valor inválido')
     return int(n) if integer else n
-
-
-def _import_subjects(value):
-    if value is None or str(value).strip() == '':
-        return []
-    raw = str(value).strip()
-    # Acepta la plantilla: "Nombre | 5; Otra materia | 6".
-    if '|' in raw:
-        pieces = re.split(r'[;\n]+', raw)
-        pairs = []
-        for p in pieces:
-            p = p.strip()
-            if not p:
-                continue
-            a = p.rsplit('|', 1)
-            if len(a) != 2 or not a[0].strip():
-                raise ValueError('materias: usa Nombre | Nota; Otra | Nota')
-            pairs.append((a[0].strip(), a[1].strip()))
-    else:
-        # También lee la exportación CSV previa: "Materia (5.5) / Otra (6)".
-        pieces = re.split(r'\s+/\s+|[;\n]+', raw)
-        pairs = []
-        for p in pieces:
-            if not p.strip():
-                continue
-            match = re.fullmatch(r'(.+?)\s*\(\s*([0-9]+(?:[.,][0-9]+)?)\s*\)', p.strip())
-            if not match:
-                raise ValueError('materias: usa Nombre | Nota; Otra | Nota')
-            pairs.append((match.group(1).strip(), match.group(2)))
-    if len(pairs) > 30:
-        raise ValueError('materias: máximo 30 por estudiante')
-    result = []
-    for nombre, nota in pairs:
-        if len(nombre) > 100 or nombre.startswith(('=', '+', '@')):
-            raise ValueError('materias: nombre inválido')
-        n = _import_number(nota, 'Nota')
-        if not 0 <= n < 7:
-            raise ValueError('materias: notas reprobadas deben estar entre 0 y menos de 7')
-        result.append({'nombre': nombre, 'nota': n})
-    return result
 
 
 def _excel_rows(data, filename):
@@ -757,9 +697,7 @@ def _parse_import(data, filename):
             obj = StudentIn.model_validate({
                 'id': codigo, 'nombre': nombre, 'carrera': carrera,
                 'semestre': _import_number(get('semestre'), 'Semestre', integer=True),
-                'promedio': _import_number(get('promedio'), 'Promedio'),
-                'asistencia': _import_number(get('asistencia'), 'Asistencia'),
-                'materias': _import_subjects(get('materias')),
+                'record_academico': parse_record(get('record_academico')),
             })
             if codigo in seen:
                 raise ValueError('Código repetido dentro del Excel')
@@ -773,10 +711,9 @@ def _parse_import(data, filename):
         existing = {r[0] for r in c.execute('SELECT id FROM students')}
     items = []
     for row, s in parsed:
-        score = calculate_rules(Scenario(promedio=s.promedio, asistencia=s.asistencia, reprobadas=len(s.materias)))
+        score = calculate_rules(s)
         items.append({'fila': row, 'codigo': s.id, 'nombre': s.nombre, 'carrera': s.carrera,
-                      'semestre': s.semestre, 'promedio': s.promedio, 'asistencia': s.asistencia,
-                      'materias': len(s.materias), 'existente': s.id in existing,
+                      'semestre': s.semestre, 'total_reprobaciones': score['total_reprobaciones'], 'max_intentos':score['max_intentos'], 'perdida_semestre':score['perdida_semestre'], 'existente': s.id in existing,
                       'riesgo_orientativo': score['nivel_orientativo'], 'puntos': score['puntos']})
     return parsed, errors, items
 
@@ -796,9 +733,13 @@ async def _read_import_file(file: UploadFile):
 
 @app.get('/api/import/template', include_in_schema=False)
 def import_template():
-    return FileResponse(ROOT / 'static' / 'plantilla_estudiantes.xlsx',
-                        filename='plantilla_estudiantes_AlertaEdu.xlsx',
-                        media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    from openpyxl import Workbook
+    from io import BytesIO
+    from fastapi.responses import Response
+    book=Workbook(); ws=book.active; ws.title='Estudiantes'; ws.append(IMPORT_FIELDS)
+    ws.column_dimensions['E'].width=80
+    out=BytesIO(); book.save(out)
+    return Response(out.getvalue(),media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',headers={'Content-Disposition':'attachment; filename="plantilla_record_academico.xlsx"'})
 
 
 @app.post('/api/import/preview')
@@ -812,7 +753,7 @@ async def import_preview(file: UploadFile = File(...)):
         'puede_importar': len(errors) == 0 and bool(parsed),
         'evaluacion_prevista': {'Alto': sum(i['riesgo_orientativo']=='Alto' for i in items),
                                 'Medio': sum(i['riesgo_orientativo']=='Medio' for i in items),
-                                'Bajo': sum(i['riesgo_orientativo']=='Bajo' for i in items)},
+                                'Bajo': sum(i['riesgo_orientativo']=='Bajo' for i in items), 'Sin evaluar':sum(i['riesgo_orientativo']=='Sin evaluar' for i in items)},
         'mensaje': 'Vista previa de riesgo orientativo por reglas, sin IA. No se modificó la base de datos.',
     }
 
@@ -831,11 +772,9 @@ async def import_students(file: UploadFile = File(...), on_duplicate: str = 'ski
         c.execute('BEGIN IMMEDIATE')
         for _, s in parsed:
             old = c.execute('SELECT * FROM students WHERE id=?', (s.id,)).fetchone()
-            materias_json = json.dumps([m.model_dump() for m in s.materias], ensure_ascii=False)
+            record_json = _record_json(s)
             if old is None:
-                c.execute('INSERT INTO students VALUES (?,?,?,?,?,?,?,?,?)',
-                          (s.id, s.nombre, s.carrera, s.semestre, s.promedio, s.asistencia,
-                           'Sin evaluar', 'Pendiente', materias_json))
+                _insert_record(c,s)
                 created += 1
                 result = _auto_evaluate_student(c, s)
                 auto_evaluated += 1
@@ -845,14 +784,10 @@ async def import_students(file: UploadFile = File(...), on_duplicate: str = 'ski
             else:
                 changed = any((old[k] != v for k, v in (
                     ('nombre', s.nombre), ('carrera', s.carrera),
-                    ('semestre', s.semestre), ('promedio', s.promedio),
-                    ('asistencia', s.asistencia), ('materias', materias_json))))
+                    ('semestre', s.semestre), ('record_academico', record_json))))
                 if changed:
                     # Se conservan tutorías y evaluaciones anteriores; se recalcula el riesgo.
-                    c.execute('''UPDATE students SET nombre=?, carrera=?, semestre=?, promedio=?,
-                                 asistencia=?, materias=? WHERE id=?''',
-                              (s.nombre, s.carrera, s.semestre, s.promedio, s.asistencia,
-                               materias_json, s.id))
+                    _update_record(c,s)
                     result = _auto_evaluate_student(c, s)
                     auto_evaluated += 1
                     risk_counts[result['nivel_orientativo']] += 1
@@ -887,3 +822,4 @@ from app.auditoria import router as audit_router, configure as configure_audit, 
 configure_audit(conn)
 app.include_router(audit_router)
 install_audit(app, current_session)
+

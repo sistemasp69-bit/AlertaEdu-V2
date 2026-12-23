@@ -84,18 +84,12 @@ def _settings(db: str):
 
 
 def rule_points(s):
-    """Identical academic score to the original AlertaEdu v0.4 formula."""
-    return (3 if s.promedio<6 else 2 if s.promedio<7 else 0) + (3 if s.asistencia<70 else 2 if s.asistencia<85 else 0) + (3 if s.reprobadas>=3 else 2 if s.reprobadas>=1 else 0)
-
+    from app.record_academico import assess
+    return assess(s)['puntos']
 
 def configured_rule_result(s, db):
-    settings=_settings(str(db))
-    points=rule_points(s)
-    level='Alto' if points>=settings['high_points'] else 'Medio' if points>=settings['medium_points'] else 'Bajo'
-    return {'nivel_orientativo':level, 'puntos':points, 'max_puntos':9,
-            'metodo':'Reglas académicas configurables, NO IA ni probabilidad de deserción',
-            'factores':s.model_dump()}
-
+    from app.record_academico import assess
+    return assess(s)
 
 def maybe_create_alert(c, student_id, previous, current, when):
     """Called in the same transaction as the academic evaluation.
@@ -104,19 +98,14 @@ def maybe_create_alert(c, student_id, previous, current, when):
     historical high-risk records never generate thousands of notifications on
     installation. Re-evaluating unchanged data is idempotent for alerts.
     """
-    if previous is None:
+    before_level = previous['nivel'] if previous else 'Sin evaluar'
+    before_points = int(previous['puntos']) if previous else 0
+    after_level, after_points = current['nivel_orientativo'], current['puntos']
+    promoted = before_level != 'Alto' and after_level == 'Alto'
+    lost = before_points < 3 <= after_points
+    if not (promoted or lost):
         return None
-    config=_settings(str(_db_path()))
-    before_level, before_points=previous['nivel'],int(previous['puntos'])
-    after_level, after_points=current['nivel_orientativo'],int(current['puntos'])
-    promoted=(before_level!='Alto' and after_level=='Alto')
-    crossed=(before_points < config['notify_points'] <= after_points)
-    if not (promoted or crossed):
-        return None
-    reasons=[]
-    if promoted: reasons.append('El riesgo académico pasó a Alto')
-    if crossed: reasons.append(f'La puntuación cruzó el umbral de aviso ({config["notify_points"]}/9)')
-    reason='; '.join(reasons)
+    reason = 'Récord académico: ' + ('tercer intento fallido de una materia; revisar pérdida del semestre' if lost else 'dos intentos fallidos de una misma materia')
     cur=c.execute('''INSERT INTO academic_alerts
       (student_id,old_level,new_level,previous_points,new_points,reason,estado,responsable,created_at,updated_at)
       VALUES (?,?,?,?,?,?,'Nueva','',?,?)''',
@@ -134,23 +123,11 @@ class SettingsInput(BaseModel):
 
 @router.get('/risk/settings')
 def get_risk_settings():
-    s=_settings(str(_db_path()))
-    return {**s,'escala':'Puntuación por reglas de 0 a 9; NO probabilidad de deserción',
-            'aplicacion':'Los umbrales nuevos afectan evaluaciones siguientes; el historial existente no cambia automáticamente.'}
-
+    return {'medium_points':1,'high_points':2,'notify_points':3,'escala':'Récord académico: 0-3 intentos', 'aplicacion':'Umbrales fijos por intentos de la misma materia'}
 
 @router.put('/risk/settings')
 def put_risk_settings(data: SettingsInput, request: Request):
-    if request.state.user['role']!='Administrador':
-        raise HTTPException(403,'Solo el administrador puede modificar los umbrales')
-    if not (data.medium_points < data.high_points <= data.notify_points):
-        raise HTTPException(422,'Se exige: umbral medio < alto <= umbral de aviso')
-    stamp=datetime.now(timezone.utc).isoformat()
-    with _open() as c:
-        c.execute('''UPDATE risk_settings SET medium_points=?,high_points=?,notify_points=?,updated_at=? WHERE id=1''',
-                  (data.medium_points,data.high_points,data.notify_points,stamp))
-    _settings.cache_clear()
-    return {**data.model_dump(),'guardado':True,'mensaje':'Se aplicarán a nuevas evaluaciones. Los estudiantes existentes no se reclasifican solos.'}
+    raise HTTPException(422,'Los umbrales del récord académico son fijos: 1 medio, 2 alto, 3 pérdida del semestre.')
 
 
 @router.get('/alerts')
@@ -209,3 +186,4 @@ def get_alert_history(alert_id:int,request:Request):
             raise HTTPException(404,'Alerta no encontrada')
         events=c.execute('SELECT actor,action,detail,created_at FROM academic_alert_events WHERE alert_id=? ORDER BY id DESC',(alert_id,)).fetchall()
     return {'items':[dict(x) for x in events]}
+

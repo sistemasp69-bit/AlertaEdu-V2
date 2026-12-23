@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from io import BytesIO, StringIO
 import csv
 import json
+from app.record_academico import record_summary, record_text
 from app import db as database
 from pathlib import Path
 from typing import Literal
@@ -45,10 +46,10 @@ def _require(request: Request, detail=False):
 
 def _impact_row(c, f):
     base = c.execute('''SELECT id,fecha,nivel,puntos,max_puntos FROM evaluations
-         WHERE student_id=? AND fecha<=? ORDER BY fecha DESC,id DESC LIMIT 1''',
+         WHERE student_id=? AND record_academico IS NOT NULL AND fecha<=? ORDER BY fecha DESC,id DESC LIMIT 1''',
          (f['student_id'], f['fecha'])).fetchone()
     post = c.execute('''SELECT id,fecha,nivel,puntos,max_puntos FROM evaluations
-         WHERE student_id=? AND fecha>? ORDER BY fecha ASC,id ASC LIMIT 1''',
+         WHERE student_id=? AND record_academico IS NOT NULL AND fecha>? ORDER BY fecha ASC,id ASC LIMIT 1''',
          (f['student_id'], f['fecha'])).fetchone()
     out = {'intervencion_id':f['id'],'codigo':f['student_id'], 'nombre':f['nombre'],
            'carrera':f['carrera'], 'tipo':f['tipo'], 'responsable':f['responsable'],
@@ -100,8 +101,7 @@ def segmented(request:Request):
           SUM(CASE WHEN riesgo='Alto' THEN 1 ELSE 0 END) alto,
           SUM(CASE WHEN riesgo='Medio' THEN 1 ELSE 0 END) medio,
           SUM(CASE WHEN riesgo='Bajo' THEN 1 ELSE 0 END) bajo,
-          SUM(CASE WHEN riesgo='Sin evaluar' THEN 1 ELSE 0 END) sin_evaluar,
-          ROUND(AVG(promedio)::numeric,2) promedio_general
+          SUM(CASE WHEN riesgo='Sin evaluar' THEN 1 ELSE 0 END) sin_evaluar
           FROM students GROUP BY carrera ORDER BY total DESC,carrera LIMIT 100''').fetchall()
         overall=c.execute('SELECT COUNT(*) FROM students').fetchone()[0]
     return {'total_estudiantes':overall,'por_carrera':[dict(r) for r in rows],
@@ -110,17 +110,13 @@ def segmented(request:Request):
             'aviso':'Las categorías de riesgo son por reglas ilustrativas; no equivalen a tasas de retención.'}
 
 
-def _filters(riesgo,carrera,semestre,promedio_desde,promedio_hasta,materia,estado,buscar):
+def _filters(riesgo,carrera,semestre,materia,estado,buscar):
     if riesgo and riesgo not in ('Bajo','Medio','Alto','Sin evaluar'):raise HTTPException(422,'Nivel inválido')
     if estado and estado not in ('Pendiente','En seguimiento','Atendido'):raise HTTPException(422,'Estado inválido')
-    if promedio_desde is not None and promedio_hasta is not None and promedio_desde>promedio_hasta:
-        raise HTTPException(422,'El promedio mínimo supera al máximo')
     where=[]; args=[]
     for field,value in [('riesgo',riesgo),('carrera',carrera),('semestre',semestre),('estado',estado)]:
         if value not in ('',None):
             where.append(f's.{field}=?');args.append(value)
-    if promedio_desde is not None: where.append('s.promedio>=?');args.append(promedio_desde)
-    if promedio_hasta is not None: where.append('s.promedio<=?');args.append(promedio_hasta)
     for field,value in [('materias',materia),('id',buscar)]:
         if value:
             value = value.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')
@@ -128,25 +124,20 @@ def _filters(riesgo,carrera,semestre,promedio_desde,promedio_hasta,materia,estad
                 where.append("(s.id LIKE ? ESCAPE '\\' OR s.nombre LIKE ? ESCAPE '\\')")
                 args.extend(['%'+value+'%']*2)
             else:
-                where.append("s.materias LIKE ? ESCAPE '\\'");args.append('%'+value+'%')
+                where.append("s.record_academico ILIKE ? ESCAPE '\\'");args.append('%'+value+'%')
     return (' WHERE '+' AND '.join(where)) if where else '',args
 
 
 def _query_students(c, params, limit, offset):
     where, args=_filters(**params)
     count=c.execute('SELECT COUNT(*) FROM students s'+where,args).fetchone()[0]
-    rows=c.execute('''SELECT s.id,s.nombre,s.carrera,s.semestre,s.promedio,s.asistencia,
-        s.riesgo,s.estado,s.materias FROM students s'''+where+
+    rows=c.execute('''SELECT s.id,s.nombre,s.carrera,s.semestre,s.riesgo,s.estado,s.record_academico FROM students s'''+where+
         ' ORDER BY s.id LIMIT ? OFFSET ?',args+[limit,offset]).fetchall()
     items=[]
     for r in rows:
-        d=dict(r)
-        try:
-            arr=json.loads(d.pop('materias'))
-            d['materias_reprobadas']='; '.join(str(m.get('nombre','')) for m in arr)
-            d['reprobadas']=len(arr)
-        except (ValueError, TypeError, AttributeError):
-            d['materias_reprobadas']='[Sin formato]';d['reprobadas']=0
+        d=record_summary(r)
+        d['record_texto']=record_text(d['record_academico'])
+        d['situacion']='Pérdida del semestre (regla)' if d['perdida_semestre'] else ('Historial incompleto' if d['semestres_pendientes'] else 'Sin tercera reprobación')
         items.append(d)
     return count,items
 
@@ -154,8 +145,6 @@ def _query_students(c, params, limit, offset):
 @router.get('/rf12/busqueda')
 def advanced(request:Request,
              riesgo:str='',carrera:str='',semestre:int|None=Query(default=None,ge=1,le=20),
-             promedio_desde:float|None=Query(default=None,ge=0,le=10),
-             promedio_hasta:float|None=Query(default=None,ge=0,le=10),
              materia:str=Query(default='',max_length=100),estado:str='',
              buscar:str=Query(default='',max_length=80),
              limit:int=Query(default=100,ge=1,le=500),offset:int=Query(default=0,ge=0)):
@@ -169,8 +158,6 @@ def advanced(request:Request,
 @router.get('/rf13/exportar')
 def export_file(request:Request, formato:Literal['csv','xlsx','pdf']='csv',
              riesgo:str='',carrera:str='',semestre:int|None=Query(default=None,ge=1,le=20),
-             promedio_desde:float|None=Query(default=None,ge=0,le=10),
-             promedio_hasta:float|None=Query(default=None,ge=0,le=10),
              materia:str=Query(default='',max_length=100),estado:str='',
              buscar:str=Query(default='',max_length=80)):
     _require(request,detail=True)
@@ -179,8 +166,8 @@ def export_file(request:Request, formato:Literal['csv','xlsx','pdf']='csv',
     if total>20000:raise HTTPException(422,'Demasiados resultados; aplica filtros')
     if formato=='pdf' and total>300:
         raise HTTPException(422,'PDF admite hasta 300 estudiantes; aplica filtros, o utiliza XLSX/CSV')
-    headings=('Código','Nombre','Carrera','Semestre','Promedio','Asistencia (%)','Reprobadas','Riesgo','Estado','Materias reprobadas')
-    keys=('id','nombre','carrera','semestre','promedio','asistencia','reprobadas','riesgo','estado','materias_reprobadas')
+    headings=('Código','Nombre','Carrera','Semestre','Máx. intentos','Reprobaciones','Situación','Riesgo','Estado','Récord académico')
+    keys=('id','nombre','carrera','semestre','max_intentos','total_reprobaciones','situacion','riesgo','estado','record_texto')
     stamp=datetime.now(timezone.utc).strftime('%Y%m%d_%H%M')
     if formato=='csv':
         f=StringIO();w=csv.writer(f);w.writerow(headings)
@@ -214,14 +201,14 @@ def export_file(request:Request, formato:Literal['csv','xlsx','pdf']='csv',
     story.append(Paragraph('Datos de prueba. Clasificación orientativa por reglas, no probabilidades de IA.',styles['Normal']))
     story.append(Paragraph(f'Registros filtrados: {total} | Fecha UTC: {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")}',styles['Normal']))
     story.append(Spacer(1,12))
-    short_keys=('id','nombre','carrera','promedio','asistencia','riesgo','estado')
-    table_data=[['Código','Nombre','Carrera','Prom.','Asist.','Riesgo','Estado']]
+    short_keys=('id','nombre','carrera','max_intentos','situacion','riesgo','estado')
+    table_data=[['Código','Nombre','Carrera','Intentos','Situación','Riesgo','Estado']]
     for d in items:
         row=[]
         for key in short_keys:
             v=escape(str(d[key]));row.append(Paragraph(v[:105],styles['BodyText']))
         table_data.append(row)
-    tab=Table(table_data,colWidths=[73,122,92,48,48,58,85],repeatRows=1,hAlign='LEFT')
+    tab=Table(table_data,colWidths=[73,122,92,48,128,58,85],repeatRows=1,hAlign='LEFT')
     tab.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#263D73')),
         ('TEXTCOLOR',(0,0),(-1,0),colors.white),('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.whitesmoke,colors.white]),
         ('GRID',(0,0),(-1,-1),0.35,colors.HexColor('#D3DBE8')),('VALIGN',(0,0),(-1,-1),'TOP'),
@@ -231,3 +218,4 @@ def export_file(request:Request, formato:Literal['csv','xlsx','pdf']='csv',
     doc.build(story)
     return Response(content=out.getvalue(),media_type='application/pdf',
         headers={'Content-Disposition':f'attachment; filename="AlertaEdu_{stamp}.pdf"', 'Cache-Control':'no-store'})
+

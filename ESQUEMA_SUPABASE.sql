@@ -92,3 +92,9 @@ BEGIN
  END LOOP;
 END $$;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;
+
+
+-- Récord académico: migración aditiva
+ALTER TABLE public.students ADD COLUMN IF NOT EXISTS record_academico TEXT;
+ALTER TABLE public.students ADD COLUMN IF NOT EXISTS riesgo_anterior TEXT;
+ALTER TABLE public.evaluations ADD COLUMN IF NOT EXISTS record_academico TEXT;
