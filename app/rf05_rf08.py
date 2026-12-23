@@ -105,7 +105,7 @@ def maybe_create_alert(c, student_id, previous, current, when):
     lost = before_points < 3 <= after_points
     if not (promoted or lost):
         return None
-    reason = 'Récord académico: ' + ('tercer intento fallido de una materia; revisar pérdida del semestre' if lost else 'dos intentos fallidos de una misma materia')
+    reason = 'Récord académico: ' + ('tercer intento fallido de una materia; pérdida de carrera según regla' if lost else 'última oportunidad o reprobaciones acumuladas')
     cur=c.execute('''INSERT INTO academic_alerts
       (student_id,old_level,new_level,previous_points,new_points,reason,estado,responsable,created_at,updated_at)
       VALUES (?,?,?,?,?,?,'Nueva','',?,?)''',
@@ -127,7 +127,7 @@ def get_risk_settings():
 
 @router.put('/risk/settings')
 def put_risk_settings(data: SettingsInput, request: Request):
-    raise HTTPException(422,'Los umbrales del récord académico son fijos: 1 medio, 2 alto, 3 pérdida del semestre.')
+    raise HTTPException(422,'Los umbrales del récord académico son fijos: 1 medio, 2 alto, 3 pérdida de carrera.')
 
 
 @router.get('/alerts')
